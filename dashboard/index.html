@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="head">
+  <div>
+    <h1>Token Launch Radar</h1>
+    <p class="sub">Pre-token protocols, ranked by what their launch would be worth.</p>
+  </div>
+  <div class="head-stats" id="head-stats"></div>
+</header>
+
+<main>
+  <section class="card controls">
+    <div class="view-tabs" role="tablist">
+      <button id="tab-board" class="tab active" type="button">Pre-token board</button>
+      <button id="tab-live" class="tab" type="button">Live tokens</button>
+    </div>
+    <div class="filters" id="board-filters">
+      <label>Search <input id="q" type="search" placeholder="protocol name or slug"></label>
+      <label>Category <select id="f-category"><option value="">All categories</option></select></label>
+      <label>Chain <select id="f-chain"><option value="">All chains</option></select></label>
+      <label>Sort <select id="f-sort">
+        <option value="rank">Rank (implied value)</option>
+        <option value="tvl">TVL, high to low</option>
+        <option value="growth">7-day change, high to low</option>
+        <option value="age">Age, oldest first</option>
+      </select></label>
+      <label class="check"><input id="f-watchlist" type="checkbox"> Watchlist only</label>
+    </div>
+    <p class="count" id="row-count"></p>
+  </section>
+
+  <section class="card" id="board-section">
+    <table class="board" id="board-table">
+      <thead><tr>
+        <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+        <th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Implied value</th>
+      </tr></thead>
+      <tbody id="board-body"></tbody>
+    </table>
+  </section>
+
+  <section class="card detail" id="detail" hidden>
+    <div class="detail-head">
+      <div>
+        <h2 id="d-name"></h2>
+        <p class="sub" id="d-badges"></p>
+      </div>
+      <button id="d-close" type="button">Close</button>
+    </div>
+    <div class="figures" id="d-figures"></div>
+    <h3>Why this value</h3>
+    <table class="mini" id="d-model">
+      <thead><tr><th>Step</th><th class="num">Value</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>Farm plan</h3>
+    <ol class="steps" id="d-steps"></ol>
+    <p class="note">This protocol records no token in the snapshot. That is DefiLlama's record, not proof: it may still have a token the record does not carry. Nothing here predicts whether or when a token is issued.</p>
+  </section>
+
+  <section class="card" id="live-section" hidden>
+    <h2>Live tokens &mdash; already trading</h2>
+    <p class="note">These protocols already have a token that trades. Their value is the market's own market cap, not a model. They are shown for comparison and are never ranked on the board above.</p>
+    <table class="board" id="live-table">
+      <thead><tr>
+        <th>Protocol</th><th>Category</th><th>Chains</th>
+        <th class="num">TVL</th><th class="num">Market cap</th><th class="num">7d</th>
+      </tr></thead>
+      <tbody id="live-body"></tbody>
+    </table>
+  </section>
+
+  <section class="card" id="model-box">
+    <h2>How the value is modelled</h2>
+    <p>Every implied value is computed from this snapshot alone, by the same function for every protocol. No protocol name is special-cased.</p>
+    <p class="formula">implied value = TVL &times; category multiple &times; growth multiplier &times; maturity multiplier &times; chain factor</p>
+    <ul class="model-list">
+      <li><strong>Category multiple:</strong> the median market-cap-to-TVL ratio of the live-token protocols in the same category (at least 3 of them), clamped to 0.05&ndash;1.50. Thin categories take the snapshot-wide median.</li>
+      <li><strong>Growth multiplier:</strong> 1 + (7-day TVL change, clamped to &minus;60&hellip;+120%) &times; 0.5.</li>
+      <li><strong>Maturity multiplier:</strong> 0.6 + (days listed, capped at 1095) / 1095 &times; 0.4. It is how long the protocol has run with no token recorded. Unknown listing date counts as 365 days.</li>
+      <li><strong>Chain factor:</strong> 1 + 0.1 &times; ln(chains, capped at 12). One chain counts as 1.00.</li>
+    </ul>
+    <p class="note">A protocol is ranked only when it records no token (no market cap, no CoinGecko id, no symbol) and is not a wrapped, staked or bridged product of a token that already trades, an exchange, or a versioned pool. Protocols whose token already trades are listed separately, at the market's own value, never mixed into the ranking.</p>
+    <details>
+      <summary>Category multiples used (from this snapshot)</summary>
+      <table class="mini" id="cat-table">
+        <thead><tr><th>Category</th><th>Multiple</th><th>Live protocols counted</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+
+  <footer class="foot">
+    <p id="foot-source"></p>
+    <p>Implied values are this radar's own claim, computed from the snapshot's figures. They are not a prediction, and not a promise of any launch.</p>
+  </footer>
+</main>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
