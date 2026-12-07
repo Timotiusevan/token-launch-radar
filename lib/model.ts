@@ -79,7 +79,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -206,14 +206,17 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
-const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
+/** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol.
+ *  The marker may stand alone ("Uniswap V3") or be attached to the name ("CommunityV3"). */
+const VERSIONED = /(\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)|[A-Za-z]V\d+(\.\d+)?)$/;
 
 /** Whole-word wrapped, staked or staking in a name: a product of a token that already trades. */
 const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
 
-/** Categories whose token would be a wrapped, staked or bridged product of one that trades. */
-const EXCLUDED_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX']);
+/** Categories whose token would be a wrapped, staked or bridged product of one that trades.
+ *  'Cross Chain Bridge' sits with 'Bridge' and 'Canonical Bridge': a bridged-asset product, not a
+ *  launch candidate. 'Stablecoin Wrapper' is a wrapped product of a stablecoin that trades. */
+const EXCLUDED_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Cross Chain Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'Stablecoin Wrapper', 'CEX']);
 
 /** Exchange names a protocol name must not begin with. */
 const EXCHANGE_PREFIXES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
@@ -396,6 +399,22 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
+/** The weekly repeat action for the farm plan, in the same category words as the opening action. */
+function weeklyFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'supply a little more USDC, or open or adjust a small borrow against the position';
+  if (c.includes('dex') || c.includes('amm') || c.includes('spot')) return 'make one swap through the pool the position sits in';
+  if (c.includes('yield') || c.includes('leveraged farm') || c.includes('farm')) return 'add a small top-up to the yield position';
+  if (c.includes('staking') || c.includes('restak')) return 'stake a small top-up amount alongside the first stake';
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return 'open or adjust one small hedge so the margin account stays active';
+  if (c.includes('prediction')) return 'place one small position on a live market';
+  if (c.includes('curator') || c.includes('allocator')) return 'add a small top-up deposit to the vault';
+  if (c.includes('stable')) return 'mint or deposit a small top-up of the stable asset';
+  if (c.includes('rwa')) return 'mint a small top-up of the yield asset';
+  if (c.includes('insurance')) return 'extend the cover or buy a small second policy';
+  return 'make one small deposit or withdrawal so the wallet stays active';
+}
+
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
@@ -406,10 +425,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
+  const weekly = weeklyFor(p);
   const gas = capital >= 150 ? 8 : 4;
+  const agePhrase = age === null ? 'its listing date is not reported in the snapshot' : `it has run ${age} days with no token recorded`;
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+      text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, fund it with a little of that chain's gas token, and keep its seed phrase offline.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
@@ -422,22 +443,22 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       text:
         second !== null
           ? `Repeat the same position on ${second} through ${p.name} so the activity shows on two chains.`
-          : `Open a second, smaller position in the same pool to show repeat use of the protocol.`,
+          : `Add a second, smaller position in ${p.name} on ${chain} a week later, so the activity is not a single deposit.`,
       cost: `about $${Math.max(2, Math.round(capital / 25))} of gas`,
       time: '15 minutes',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+      text: `Once a week, ${weekly} on ${chain} through ${p.name}, so the wallet shows regular use of the protocol.`,
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
+      text: `Hold the position for at least ${hold} days: ${agePhrase}, and a position that spans several weekly snapshots is the activity that counts.`,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+      text: `Before you withdraw, open ${p.name}'s own points or rewards page and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },

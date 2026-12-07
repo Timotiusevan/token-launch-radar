@@ -123,6 +123,15 @@
     document.getElementById('d-badges').textContent =
       (row.on_watchlist ? 'On the watchlist · ' : 'Early find · ')
       + (row.category || 'No category') + ' · ' + row.chains.join(', ');
+    var tvlRank = 1;
+    D.rows.forEach(function (r) { if (r.tvl_usd > row.tvl_usd) tvlRank++; });
+    document.getElementById('d-why').textContent =
+      'Ranked #' + row.rank + ' of ' + D.rows.length + ' by implied value, with the '
+      + (tvlRank === 1 ? 'largest TVL' : '#' + tvlRank + ' TVL') + ' on the board. '
+      + (row.age_days === null
+        ? 'The snapshot reports no listing date for it, and it records no token.'
+        : 'It has run ' + row.age_days + ' days with no token recorded, across '
+          + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + '.');
     var figs = [
       ['Implied value', moneyFull(row.implied_value_usd)],
       ['TVL', moneyFull(row.tvl_usd)],
@@ -135,11 +144,15 @@
       return '<div class="figure"><b>' + escapeHtml(f[1]) + '</b><span>' + escapeHtml(f[0]) + '</span></div>';
     }).join('');
     var base = row.tvl_usd * row.category_multiple;
+    var afterGrowth = base * row.growth_multiplier;
+    var afterMaturity = afterGrowth * row.maturity_multiplier;
+    var afterChain = afterMaturity * row.chain_multiplier;
     var modelRows = [
-      ['TVL × category multiple (' + row.category_multiple.toFixed(2) + ')', moneyFull(base)],
-      ['× growth multiplier (' + row.growth_multiplier.toFixed(2) + ')', ''],
-      ['× maturity multiplier (' + row.maturity_multiplier.toFixed(2) + ')', ''],
-      ['× chain factor (' + row.chain_multiplier.toFixed(2) + ', ' + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + ')', ''],
+      ['TVL in the snapshot', moneyFull(row.tvl_usd)],
+      ['× category multiple (' + row.category_multiple.toFixed(2) + ')', moneyFull(base)],
+      ['× growth multiplier (' + row.growth_multiplier.toFixed(2) + ')', moneyFull(afterGrowth)],
+      ['× maturity multiplier (' + row.maturity_multiplier.toFixed(2) + ')', moneyFull(afterMaturity)],
+      ['× chain factor (' + row.chain_multiplier.toFixed(2) + ', ' + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + ')', moneyFull(afterChain)],
       ['Implied value', moneyFull(row.implied_value_usd)],
     ];
     document.getElementById('d-model').querySelector('tbody').innerHTML = modelRows.map(function (m) {
