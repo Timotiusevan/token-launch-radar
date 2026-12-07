@@ -58,7 +58,7 @@ function main(): void {
     row_count: rows.length,
     rows,
   };
-  writeFileSync(join(outDir, 'board.json'), JSON.stringify(board, null, 2) + '\n');
+  writeFileSync(join(outDir, 'board.json'), JSON.stringify(board) + '\n');
 
   // The dashboard's data, as a plain script assignment (no fetch, no
   // network: the page must render offline from the files beside it).
