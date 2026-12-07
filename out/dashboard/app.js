@@ -1,278 +1,192 @@
-// Token Launch Radar: the dashboard's whole behaviour. It reads window.RADAR (written by
-// main.ts from the same board.json) and renders the board, the filters, the detail view and the
-// live-token view. No fetch, no network: every figure on the page comes from that one dataset.
+// Token Launch Radar — dashboard logic.
+//
+// One page, three views, all driven by the location hash and the data in
+// window.RADAR_DATA (written by main.ts into ../data.js):
+//
+//   (no hash)            the full board, ranked by implied value
+//   #category=<name>     the board filtered to one category
+//   #detail=<slug>       one protocol: why-this-value breakdown + farm plan
+//
+// No network, no libraries: the page renders from the files beside it.
 
 (function () {
-  var D = window.RADAR;
-  if (!D) return;
+  'use strict';
 
-  /** Compact dollars: $2.75B, $512.7M, $45.2K. */
-  function money(n) {
-    if (n === null || n === undefined) return '—';
+  var data = window.RADAR_DATA || { as_of: '', model: '', rows: [] };
+  var rows = data.rows || [];
+  var bySlug = {};
+  rows.forEach(function (r) { bySlug[r.slug] = r; });
+
+  var boardView = document.getElementById('board-view');
+  var detailView = document.getElementById('detail-view');
+  var boardBody = document.getElementById('board-body');
+  var detailBody = document.getElementById('detail-body');
+  var filter = document.getElementById('category-filter');
+  var rowCount = document.getElementById('row-count');
+  var backLink = document.getElementById('back-link');
+
+  document.getElementById('board-meta').textContent =
+    rows.length + ' protocols · snapshot as of ' + data.as_of + ' · ranked by implied launch value';
+
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtUsd(n) {
     if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
     if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
     if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
-    return '$' + n;
+    return '$' + Math.round(n);
   }
 
-  /** Full dollars with thousands separators. */
-  function moneyFull(n) {
-    return '$' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  function fmtFull(n) {
+    return '$' + Math.round(n).toLocaleString('en-US');
   }
 
-  /** A 7-day change as +12.5% / -4.0%, or a dash when the snapshot reports none. */
-  function pct(n) {
-    if (n === null || n === undefined) return '—';
-    return (n > 0 ? '+' : '') + n.toFixed(1) + '%';
+  function fmtChange(c) {
+    if (c === null || c === undefined) return '—';
+    var sign = c > 0 ? '+' : '';
+    return sign + c.toFixed(1) + '%';
   }
 
-  /** An age in days, or a dash when the snapshot reports no listing date. */
-  function ageText(n) {
-    if (n === null || n === undefined) return '—';
-    return n + 'd';
-  }
+  // --- category filter -----------------------------------------------------
 
-  /** One farm step's action, cost and time, split out of its stored string. */
-  function splitStep(s) {
-    var costAt = s.lastIndexOf(' Cost: ');
-    var timeAt = s.lastIndexOf(' Time: ');
-    if (costAt < 0 || timeAt < 0 || timeAt < costAt) return { text: s, cost: '', time: '' };
-    return {
-      text: s.slice(0, costAt),
-      cost: s.slice(costAt + 7, timeAt).replace(/\.$/, ''),
-      time: s.slice(timeAt + 7).replace(/\.$/, ''),
-    };
-  }
+  var categories = [];
+  var seen = {};
+  rows.forEach(function (r) {
+    if (!seen[r.category]) { seen[r.category] = true; categories.push(r.category); }
+  });
+  categories.sort();
 
-  var state = { q: '', category: '', chain: '', sort: 'rank', watchlist: false, view: 'board', detail: null };
+  var allOption = document.createElement('option');
+  allOption.value = '';
+  allOption.textContent = 'All categories';
+  filter.appendChild(allOption);
+  categories.forEach(function (c) {
+    var opt = document.createElement('option');
+    opt.value = c;
+    opt.textContent = c;
+    filter.appendChild(opt);
+  });
 
-  /** The board's rows after the current filters, in the current sort order. */
-  function filteredRows() {
-    var rows = D.rows.filter(function (r) {
-      if (state.watchlist && !r.on_watchlist) return false;
-      if (state.category && r.category !== state.category) return false;
-      if (state.chain && r.chains.indexOf(state.chain) < 0) return false;
-      if (state.q) {
-        var q = state.q.toLowerCase();
-        if (r.name.toLowerCase().indexOf(q) < 0 && r.slug.toLowerCase().indexOf(q) < 0) return false;
-      }
-      return true;
-    });
-    if (state.sort === 'tvl') rows.sort(function (a, b) { return b.tvl_usd - a.tvl_usd; });
-    else if (state.sort === 'growth') rows.sort(function (a, b) { return (b.change_7d || 0) - (a.change_7d || 0); });
-    else if (state.sort === 'age') rows.sort(function (a, b) { return (b.age_days || 0) - (a.age_days || 0); });
-    else rows.sort(function (a, b) { return a.rank - b.rank; });
-    return rows;
-  }
+  filter.addEventListener('change', function () {
+    if (filter.value) {
+      location.hash = '#category=' + encodeURIComponent(filter.value);
+    } else {
+      location.hash = '';
+    }
+  });
 
-  var boardBody = document.getElementById('board-body');
-  var rowCount = document.getElementById('row-count');
+  // --- board view ----------------------------------------------------------
 
-  /** Render the board table for the current filters. */
-  function renderBoard() {
-    var rows = filteredRows();
+  function renderBoard(category) {
+    detailView.hidden = true;
+    boardView.hidden = false;
+    filter.value = category || '';
+
+    var shown = category
+      ? rows.filter(function (r) { return r.category === category; })
+      : rows;
+
+    rowCount.textContent = category
+      ? shown.length + ' of ' + rows.length + ' protocols in ' + category
+      : rows.length + ' protocols';
+
     var html = '';
-    rows.forEach(function (r) {
-      var cls = r.change_7d === null ? '' : (r.change_7d >= 0 ? 'pos' : 'neg');
-      html += '<tr data-slug="' + r.slug + '"' + (state.detail === r.slug ? ' class="selected"' : '') + '>'
-        + '<td class="rank">' + r.rank + '</td>'
-        + '<td>' + escapeHtml(r.name)
-        + (r.on_watchlist ? '<span class="badge watch">Watchlist</span>' : '<span class="badge early">Early</span>') + '</td>'
-        + '<td>' + escapeHtml(r.category || '—') + '</td>'
-        + '<td>' + escapeHtml(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</td>'
-        + '<td class="num">' + money(r.tvl_usd) + '</td>'
-        + '<td class="num ' + cls + '">' + pct(r.change_7d) + '</td>'
-        + '<td class="num">' + ageText(r.age_days) + '</td>'
-        + '<td class="num implied">' + money(r.implied_value_usd) + '</td>'
-        + '</tr>';
+    shown.forEach(function (r) {
+      html +=
+        '<tr>' +
+        '<td class="num">' + r.rank + '</td>' +
+        '<td><a href="#detail=' + encodeURIComponent(r.slug) + '">' + esc(r.name) + '</a>' +
+        (r.on_watchlist ? ' <span class="badge">watchlist</span>' : '') + '</td>' +
+        '<td><a href="#category=' + encodeURIComponent(r.category) + '">' + esc(r.category) + '</a></td>' +
+        '<td>' + esc(r.chain) + '</td>' +
+        '<td class="num">' + fmtUsd(r.tvl_usd) + '</td>' +
+        '<td class="num">' + fmtChange(r.change_7d) + '</td>' +
+        '<td class="num strong">' + fmtUsd(r.implied_value_usd) + '</td>' +
+        '</tr>';
     });
     boardBody.innerHTML = html;
-    rowCount.textContent = rows.length + ' of ' + D.rows.length + ' ranked protocols shown';
+    backLink.setAttribute('href', category ? '#category=' + encodeURIComponent(category) : '#');
   }
 
-  /** Escape text for insertion into the page. */
-  function escapeHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
+  // --- detail view ---------------------------------------------------------
 
-  /** Render the live-token table: market caps, never a model's value. */
-  function renderLive() {
+  function breakdownRows(r) {
+    // The "why this value" table: start at the TVL anchor, then apply each
+    // multiplier in turn, showing the running product after every step.
+    var steps = [
+      ['TVL (the anchor: capital the protocol already holds)', null, r.tvl_usd],
+      ['Category multiple — median market-cap/TVL of tokenised ' + r.category + ' peers', r.category_multiple, null],
+      ['Growth factor — 7-day TVL momentum, half weight', r.growth_factor, null],
+      ['Maturity factor — track record since DefiLlama began tracking it', r.maturity_factor, null],
+      ['Chain factor — depth of the tokenised ecosystem on ' + r.chain, r.chain_factor, null],
+    ];
+    var running = r.tvl_usd;
     var html = '';
-    D.live.forEach(function (r) {
-      var cls = r.change_7d === null ? '' : (r.change_7d >= 0 ? 'pos' : 'neg');
-      html += '<tr>'
-        + '<td>' + escapeHtml(r.name) + '</td>'
-        + '<td>' + escapeHtml(r.category || '—') + '</td>'
-        + '<td>' + escapeHtml(r.chains.slice(0, 3).join(', ')) + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + '</td>'
-        + '<td class="num">' + money(r.tvl_usd) + '</td>'
-        + '<td class="num">' + money(r.mcap_usd) + '</td>'
-        + '<td class="num ' + cls + '">' + pct(r.change_7d) + '</td>'
-        + '</tr>';
+    steps.forEach(function (s, i) {
+      if (i > 0) running = running * s[1];
+      html +=
+        '<tr>' +
+        '<td>' + esc(s[0]) + '</td>' +
+        '<td class="num">' + (s[1] === null ? '—' : '× ' + Number(s[1]).toFixed(4)) + '</td>' +
+        '<td class="num">' + fmtFull(i === 0 ? s[2] : running) + '</td>' +
+        '</tr>';
     });
-    document.getElementById('live-body').innerHTML = html;
+    html +=
+      '<tr class="total">' +
+      '<td>Implied launch value (running product, rounded to whole dollars)</td>' +
+      '<td class="num"></td>' +
+      '<td class="num strong">' + fmtFull(r.implied_value_usd) + '</td>' +
+      '</tr>';
+    return html;
   }
 
-  /** Render one protocol's detail view: figures, the model's breakdown, and its farm plan. */
   function renderDetail(slug) {
-    var panel = document.getElementById('detail');
-    var row = null;
-    D.rows.forEach(function (r) { if (r.slug === slug) row = r; });
-    if (!row) { panel.hidden = true; state.detail = null; return; }
-    state.detail = slug;
-    document.getElementById('d-name').textContent = '#' + row.rank + ' ' + row.name;
-    document.getElementById('d-badges').textContent =
-      (row.on_watchlist ? 'On the watchlist · ' : 'Early find · ')
-      + (row.category || 'No category') + ' · ' + row.chains.join(', ');
-    var tvlRank = 1;
-    D.rows.forEach(function (r) { if (r.tvl_usd > row.tvl_usd) tvlRank++; });
-    document.getElementById('d-why').textContent =
-      'Ranked #' + row.rank + ' of ' + D.rows.length + ' by implied value, with the '
-      + (tvlRank === 1 ? 'largest TVL' : '#' + tvlRank + ' TVL') + ' on the board. '
-      + (row.age_days === null
-        ? 'The snapshot reports no listing date for it, and it records no token.'
-        : 'It has run ' + row.age_days + ' days with no token recorded, across '
-          + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + '.');
-    var figs = [
-      ['Implied value', moneyFull(row.implied_value_usd)],
-      ['TVL', moneyFull(row.tvl_usd)],
-      ['7-day change', pct(row.change_7d)],
-      ['Age', row.age_days === null ? 'not reported' : row.age_days + ' days'],
-      ['Listed', row.listed_at || 'not reported'],
-      ['Token', 'records none'],
-    ];
-    document.getElementById('d-figures').innerHTML = figs.map(function (f) {
-      return '<div class="figure"><b>' + escapeHtml(f[1]) + '</b><span>' + escapeHtml(f[0]) + '</span></div>';
-    }).join('');
-    var base = row.tvl_usd * row.category_multiple;
-    var afterGrowth = base * row.growth_multiplier;
-    var afterMaturity = afterGrowth * row.maturity_multiplier;
-    var afterChain = afterMaturity * row.chain_multiplier;
-    var modelRows = [
-      ['TVL in the snapshot', moneyFull(row.tvl_usd)],
-      ['× category multiple (' + row.category_multiple.toFixed(2) + ')', moneyFull(base)],
-      ['× growth multiplier (' + row.growth_multiplier.toFixed(2) + ')', moneyFull(afterGrowth)],
-      ['× maturity multiplier (' + row.maturity_multiplier.toFixed(2) + ')', moneyFull(afterMaturity)],
-      ['× chain factor (' + row.chain_multiplier.toFixed(2) + ', ' + row.chains.length + ' chain' + (row.chains.length === 1 ? '' : 's') + ')', moneyFull(afterChain)],
-      ['Implied value', moneyFull(row.implied_value_usd)],
-    ];
-    document.getElementById('d-model').querySelector('tbody').innerHTML = modelRows.map(function (m) {
-      return '<tr><td>' + escapeHtml(m[0]) + '</td><td class="num">' + escapeHtml(m[1]) + '</td></tr>';
-    }).join('');
-    document.getElementById('d-steps').innerHTML = row.farm_steps.map(function (s) {
-      var p = splitStep(s);
-      return '<li>' + escapeHtml(p.text)
-        + (p.cost || p.time ? '<br><span class="cost">Cost: ' + escapeHtml(p.cost) + ' · Time: ' + escapeHtml(p.time) + '</span>' : '')
-        + '</li>';
-    }).join('');
-    panel.hidden = false;
+    var r = bySlug[slug];
+    if (!r) { renderBoard(null); return; }
+    boardView.hidden = true;
+    detailView.hidden = false;
+
+    var stepsHtml = '';
+    r.farm_steps.forEach(function (s) { stepsHtml += '<li>' + esc(s) + '</li>'; });
+
+    detailBody.innerHTML =
+      '<h2>' + esc(r.name) + ' <span class="rank">#' + r.rank + ' of ' + rows.length + '</span></h2>' +
+      '<p class="summary">' + esc(r.summary) + '</p>' +
+      '<dl class="facts">' +
+      '<div><dt>Category</dt><dd><a href="#category=' + encodeURIComponent(r.category) + '">' + esc(r.category) + '</a></dd></div>' +
+      '<div><dt>Chain</dt><dd>' + esc(r.chains.join(', ')) + '</dd></div>' +
+      '<div><dt>TVL</dt><dd>' + fmtFull(r.tvl_usd) + '</dd></div>' +
+      '<div><dt>TVL change, 7d</dt><dd>' + fmtChange(r.change_7d) + '</dd></div>' +
+      '<div><dt>Tracked since</dt><dd>' + esc(r.listed_at || 'unknown') + '</dd></div>' +
+      '<div><dt>Implied value</dt><dd class="strong">' + fmtFull(r.implied_value_usd) + '</dd></div>' +
+      '</dl>' +
+      '<h3>Why this value</h3>' +
+      '<table class="breakdown"><thead><tr><th>Step</th><th class="num">Factor</th><th class="num">Running value</th></tr></thead>' +
+      '<tbody>' + breakdownRows(r) + '</tbody></table>' +
+      '<h3>How to farm it</h3>' +
+      '<ol class="farm">' + stepsHtml + '</ol>';
+    window.scrollTo(0, 0);
   }
 
-  /** Show the board tab or the live tab. */
-  function setView(view) {
-    state.view = view;
-    document.getElementById('tab-board').classList.toggle('active', view === 'board');
-    document.getElementById('tab-live').classList.toggle('active', view === 'live');
-    document.getElementById('board-section').hidden = view !== 'board';
-    document.getElementById('board-filters').hidden = view !== 'board';
-    document.getElementById('live-section').hidden = view !== 'live';
-    if (view === 'live') renderLive();
+  // --- routing -------------------------------------------------------------
+
+  function route() {
+    var hash = location.hash || '';
+    if (hash.indexOf('#detail=') === 0) {
+      renderDetail(decodeURIComponent(hash.slice('#detail='.length)));
+    } else if (hash.indexOf('#category=') === 0) {
+      renderBoard(decodeURIComponent(hash.slice('#category='.length)));
+    } else {
+      renderBoard(null);
+    }
   }
 
-  /** Fill the header stats, the category-multiples table and the footer from the dataset. */
-  function renderMeta() {
-    document.getElementById('head-stats').innerHTML =
-      '<div class="stat"><b>' + D.rows.length + '</b><span>ranked</span></div>'
-      + '<div class="stat"><b>' + D.watchlist_size + '</b><span>watchlist</span></div>'
-      + '<div class="stat"><b>' + D.live_size + '</b><span>live tokens</span></div>'
-      + '<div class="stat"><b>' + D.as_of + '</b><span>snapshot</span></div>';
-    var rows = D.category_multiples.map(function (c) {
-      return '<tr><td>' + escapeHtml(c.category || 'No category') + '</td><td class="num">' + c.multiple.toFixed(2) + '</td><td class="num">' + c.live_count + '</td></tr>';
-    }).join('');
-    rows += '<tr><td>Fallback (thin categories)</td><td class="num">' + D.global_multiple.toFixed(2) + '</td><td class="num">—</td></tr>';
-    document.getElementById('cat-table').querySelector('tbody').innerHTML = rows;
-    document.getElementById('foot-source').textContent =
-      'Snapshot: ' + D.source + '. Model ' + D.model_version + '. Watchlist floor ' + moneyFull(D.floor_usd) + '.';
-  }
-
-  /** Fill the category and chain dropdowns from the ranked rows. */
-  function renderFilters() {
-    var cats = {}, chains = {};
-    D.rows.forEach(function (r) {
-      if (r.category) cats[r.category] = true;
-      r.chains.forEach(function (c) { chains[c] = true; });
-    });
-    var catSel = document.getElementById('f-category');
-    Object.keys(cats).sort().forEach(function (c) {
-      var o = document.createElement('option'); o.value = c; o.textContent = c; catSel.appendChild(o);
-    });
-    var chainSel = document.getElementById('f-chain');
-    Object.keys(chains).sort().forEach(function (c) {
-      var o = document.createElement('option'); o.value = c; o.textContent = c; chainSel.appendChild(o);
-    });
-  }
-
-  /** Read the view state out of the page's hash, for deep links and screenshots. */
-  function readHash() {
-    var h = window.location.hash.replace(/^#/, '');
-    h.split('&').forEach(function (part) {
-      var kv = part.split('=');
-      if (kv.length !== 2) return;
-      var k = kv[0], v = decodeURIComponent(kv[1]);
-      if (k === 'detail') state.detail = v;
-      else if (k === 'category') state.category = v;
-      else if (k === 'chain') state.chain = v;
-      else if (k === 'q') state.q = v;
-      else if (k === 'view') state.view = v;
-      else if (k === 'watchlist') state.watchlist = v === '1';
-    });
-  }
-
-  /** Write the view state back into the hash without reloading the page. */
-  function writeHash() {
-    var parts = [];
-    if (state.detail) parts.push('detail=' + encodeURIComponent(state.detail));
-    if (state.category) parts.push('category=' + encodeURIComponent(state.category));
-    if (state.chain) parts.push('chain=' + encodeURIComponent(state.chain));
-    if (state.q) parts.push('q=' + encodeURIComponent(state.q));
-    if (state.view === 'live') parts.push('view=live');
-    if (state.watchlist) parts.push('watchlist=1');
-    history.replaceState(null, '', parts.length ? '#' + parts.join('&') : window.location.pathname);
-  }
-
-  document.getElementById('q').addEventListener('input', function (e) { state.q = e.target.value; renderBoard(); writeHash(); });
-  document.getElementById('f-category').addEventListener('change', function (e) { state.category = e.target.value; renderBoard(); writeHash(); });
-  document.getElementById('f-chain').addEventListener('change', function (e) { state.chain = e.target.value; renderBoard(); writeHash(); });
-  document.getElementById('f-sort').addEventListener('change', function (e) { state.sort = e.target.value; renderBoard(); });
-  document.getElementById('f-watchlist').addEventListener('change', function (e) { state.watchlist = e.target.checked; renderBoard(); writeHash(); });
-  document.getElementById('tab-board').addEventListener('click', function () { setView('board'); writeHash(); });
-  document.getElementById('tab-live').addEventListener('click', function () { setView('live'); writeHash(); });
-  document.getElementById('d-close').addEventListener('click', function () {
-    state.detail = null;
-    document.getElementById('detail').hidden = true;
-    renderBoard();
-    writeHash();
-  });
-  boardBody.addEventListener('click', function (e) {
-    var tr = e.target.closest('tr[data-slug]');
-    if (!tr) return;
-    renderDetail(tr.getAttribute('data-slug'));
-    renderBoard();
-    document.getElementById('detail').scrollIntoView({ behavior: 'auto', block: 'start' });
-    writeHash();
-  });
-
-  renderMeta();
-  renderFilters();
-  readHash();
-  document.getElementById('q').value = state.q;
-  document.getElementById('f-category').value = state.category;
-  document.getElementById('f-chain').value = state.chain;
-  document.getElementById('f-watchlist').checked = state.watchlist;
-  setView(state.view === 'live' ? 'live' : 'board');
-  renderBoard();
-  if (state.detail) {
-    renderDetail(state.detail);
-    renderBoard();
-    document.getElementById('detail').scrollIntoView({ behavior: 'auto', block: 'start' });
-  }
+  window.addEventListener('hashchange', route);
+  route();
 })();
